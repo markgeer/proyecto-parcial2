@@ -21,18 +21,26 @@ INTERVAL = int(os.getenv("INFRA_INTERVAL", "10"))
 HOST = os.getenv("INFRA_HOST", socket.gethostname())
 
 
+def _plausible(value):
+    """Descarta lecturas imposibles (algunos sensores virtuales reportan -273.15 u otros valores falsos)."""
+    return value is not None and 0 < value < 120
+
+
 def read_temperature(cpu_percent):
-    """Sensor real si existe; si no (caso normal en EC2), valor estimado a partir de la carga de CPU."""
+    """Sensor real si existe y es creible; si no (caso normal en EC2), valor estimado a partir de la carga de CPU."""
     try:
         if hasattr(psutil, "sensors_temperatures"):
             for entries in psutil.sensors_temperatures().values():
-                if entries:
-                    return round(entries[0].current, 1), "sensor"
+                for entry in entries:
+                    if _plausible(entry.current):
+                        return round(entry.current, 1), "sensor"
     except Exception:
         pass
     for path in glob.glob("/sys/class/thermal/thermal_zone*/temp"):
         try:
-            return round(int(open(path).read().strip()) / 1000, 1), "sensor"
+            value = int(open(path).read().strip()) / 1000
+            if _plausible(value):
+                return round(value, 1), "sensor"
         except Exception:
             continue
     return round(40 + cpu_percent * 0.35 + random.uniform(-0.5, 0.5), 1), "estimated"
